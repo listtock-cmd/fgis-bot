@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from html import unescape
-from tkinter import BOTH, END, LEFT, RIGHT, TOP, Button, Checkbutton, Frame, IntVar, Label, StringVar, Text, Tk, messagebox, ttk
+from tkinter import BOTH, END, LEFT, RIGHT, TOP, Button, Checkbutton, Entry, Frame, IntVar, Label, StringVar, Text, Tk, filedialog, messagebox, ttk
 
 
 PROOFREADING_PROMPT = """Ты — корректурный редактор, который специализируется на вычитке уже сверстанных русскоязычных и английских текстов (полосы, слайды, буклеты, каталоги, презентации).
@@ -114,12 +114,12 @@ def web_search(query: str, limit: int = 4) -> str:
     return "\n".join(cleaned) or "Поиск не вернул кратких результатов."
 
 
-def call_openai(text: str, web_context: str = "") -> str:
-    api_key = os.environ.get("OPENAI_API_KEY")
+def call_openai(text: str, web_context: str = "", api_key: str = "", model: str = "") -> str:
+    api_key = api_key.strip() or os.environ.get("OPENAI_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is not set")
+        raise RuntimeError("OpenAI API key is not set")
     payload = {
-        "model": os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
+        "model": model.strip() or os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
         "input": [
             {"role": "system", "content": PROOFREADING_PROMPT},
             {"role": "user", "content": f"Контекст из веб-поиска (если нужен):\n{web_context}\n\nТекст для корректуры:\n{text}"},
@@ -148,14 +148,26 @@ class ProofreaderApp:
         self.root.geometry("1100x760")
         self.status = StringVar(value="Готово")
         self.use_web = IntVar(value=0)
+        self.api_key = StringVar(value=os.environ.get("OPENAI_API_KEY", ""))
+        self.model = StringVar(value=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"))
         self._build_ui()
 
     def _build_ui(self) -> None:
         top = Frame(self.root)
         top.pack(side=TOP, fill="x", padx=10, pady=8)
-        Label(top, text="Вставьте русский или английский текст для вычитки:").pack(side=LEFT)
-        Checkbutton(top, text="искать контекст в сети", variable=self.use_web).pack(side=LEFT, padx=16)
+        Label(top, text="1) Вставьте текст  2) при наличии вставьте API-ключ  3) нажмите «Проверить»").pack(side=LEFT)
         Button(top, text="Проверить", command=self.run).pack(side=RIGHT)
+        Button(top, text="Скопировать результат", command=self.copy_result).pack(side=RIGHT, padx=8)
+        Button(top, text="Сохранить результат", command=self.save_result).pack(side=RIGHT)
+        Button(top, text="Открыть текст", command=self.open_text_file).pack(side=RIGHT, padx=8)
+
+        settings = Frame(self.root)
+        settings.pack(side=TOP, fill="x", padx=10, pady=4)
+        Label(settings, text="OpenAI API-ключ:").pack(side=LEFT)
+        Entry(settings, textvariable=self.api_key, show="*", width=38).pack(side=LEFT, padx=6)
+        Label(settings, text="Модель:").pack(side=LEFT, padx=(12, 0))
+        Entry(settings, textvariable=self.model, width=18).pack(side=LEFT, padx=6)
+        Checkbutton(settings, text="искать контекст в сети", variable=self.use_web).pack(side=LEFT, padx=16)
 
         panes = ttk.PanedWindow(self.root, orient="horizontal")
         panes.pack(fill=BOTH, expand=True, padx=10, pady=6)
@@ -179,7 +191,7 @@ class ProofreaderApp:
             findings.extend(detect_hanging_words(text))
             web_context = web_search(text[:400]) if self.use_web.get() else ""
             try:
-                result = call_openai(normalized, web_context)
+                result = call_openai(normalized, web_context, self.api_key.get(), self.model.get())
             except Exception as exc:
                 notes = "\n".join(f"- строка {f.line}: {f.kind}: {f.before} → {f.after}" for f in findings) or "- Автоматические локальные проверки не нашли явных проблем."
                 result = f"ИСПРАВЛЕННЫЙ ВАРИАНТ ТЕКСТА ЦЕЛИКОМ\n\n{normalized}\n\nКРАТКИЙ СПИСОК НАЙДЕННЫХ ПРОБЛЕМ\n{notes}\n\nПримечание: глубокая грамматика и пунктуация требуют OPENAI_API_KEY. Ошибка API: {exc}"
@@ -187,6 +199,42 @@ class ProofreaderApp:
         except Exception as exc:
             self.root.after(0, lambda: messagebox.showerror("Ошибка", str(exc)))
             self.root.after(0, lambda: self.status.set("Ошибка"))
+
+    def open_text_file(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Открыть текстовый файл",
+            filetypes=(("Text files", "*.txt"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+        with open(path, "r", encoding="utf-8") as file:
+            self.input_text.delete("1.0", END)
+            self.input_text.insert("1.0", file.read())
+
+    def save_result(self) -> None:
+        result = self.output_text.get("1.0", END).strip()
+        if not result:
+            messagebox.showinfo("Нет результата", "Сначала нажмите «Проверить».")
+            return
+        path = filedialog.asksaveasfilename(
+            title="Сохранить результат",
+            defaultextension=".txt",
+            filetypes=(("Text files", "*.txt"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(result)
+        self.status.set(f"Результат сохранен: {path}")
+
+    def copy_result(self) -> None:
+        result = self.output_text.get("1.0", END).strip()
+        if not result:
+            messagebox.showinfo("Нет результата", "Сначала нажмите «Проверить».")
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(result)
+        self.status.set("Результат скопирован")
 
     def _show_result(self, result: str) -> None:
         self.output_text.delete("1.0", END)
