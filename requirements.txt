@@ -1,1 +1,4 @@
-# Desktop proofreader uses only the Python standard library.
+language-tool-python==2.8.1
+pypdf==4.3.1
+Pillow==10.4.0
+pytesseract==0.3.13
