@@ -19,7 +19,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from html import unescape
-from tkinter import BOTH, END, LEFT, RIGHT, TOP, Button, Checkbutton, Entry, Frame, IntVar, Label, StringVar, Text, Tk, filedialog, messagebox, ttk
+from tkinter import BOTH, END, LEFT, RIGHT, TOP, Button, Checkbutton, Entry, Frame, IntVar, Label, Menu, StringVar, Text, Tk, filedialog, messagebox, ttk
 
 
 PROOFREADING_PROMPT = """Ты — корректурный редактор, который специализируется на вычитке уже сверстанных русскоязычных и английских текстов (полосы, слайды, буклеты, каталоги, презентации).
@@ -204,9 +204,11 @@ class ProofreaderApp:
         settings = Frame(self.root)
         settings.pack(side=TOP, fill="x", padx=10, pady=4)
         Label(settings, text="OpenAI API-ключ:").pack(side=LEFT)
-        Entry(settings, textvariable=self.api_key, show="*", width=38).pack(side=LEFT, padx=6)
+        self.api_key_entry = Entry(settings, textvariable=self.api_key, show="*", width=38)
+        self.api_key_entry.pack(side=LEFT, padx=6)
         Label(settings, text="Модель:").pack(side=LEFT, padx=(12, 0))
-        Entry(settings, textvariable=self.model, width=18).pack(side=LEFT, padx=6)
+        self.model_entry = Entry(settings, textvariable=self.model, width=18)
+        self.model_entry.pack(side=LEFT, padx=6)
         Checkbutton(settings, text="искать контекст в сети", variable=self.use_web).pack(side=LEFT, padx=16)
 
         file_row = Frame(self.root)
@@ -220,7 +222,37 @@ class ProofreaderApp:
         self.output_text = Text(panes, wrap="word", undo=True)
         panes.add(self.input_text, weight=1)
         panes.add(self.output_text, weight=1)
+        self._enable_paste_shortcuts(self.input_text)
+        self._enable_paste_shortcuts(self.output_text)
+        self._enable_paste_shortcuts(self.api_key_entry)
+        self._enable_paste_shortcuts(self.model_entry)
         Label(self.root, textvariable=self.status, anchor="w").pack(fill="x", padx=10, pady=6)
+
+    def _enable_paste_shortcuts(self, widget) -> None:
+        menu = Menu(widget, tearoff=False)
+        menu.add_command(label="Вставить", command=lambda: self._paste_into(widget))
+
+        def show_menu(event):
+            widget.focus_set()
+            menu.tk_popup(event.x_root, event.y_root)
+
+        widget.bind("<Button-3>", show_menu)
+        widget.bind("<Control-v>", lambda event: self._paste_into(widget))
+        widget.bind("<Control-V>", lambda event: self._paste_into(widget))
+        widget.bind("<Command-v>", lambda event: self._paste_into(widget))
+        widget.bind("<Command-V>", lambda event: self._paste_into(widget))
+
+    def _paste_into(self, widget) -> str:
+        try:
+            text = self.root.clipboard_get()
+        except Exception:
+            return "break"
+        try:
+            widget.delete("sel.first", "sel.last")
+        except Exception:
+            pass
+        widget.insert("insert", text)
+        return "break"
 
     def run(self) -> None:
         text = self.input_text.get("1.0", END).strip()
